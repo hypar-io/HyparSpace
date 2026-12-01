@@ -52,6 +52,15 @@ namespace WallsLOD200
                 levels = levelsModel.AllElementsOfType<Level>().DistinctBy((x) => x.Elevation).ToList();
             }
 
+            // Building walls come from the editor one per connected piece of a mass edge, which can
+            // span stories and follow voids. Pass them through as drawn so Revit gets the walls Hypar
+            // shows; only space and interior walls are split at levels, merged and joined.
+            var massIds = inputModels.TryGetValue("Conceptual Mass", out var massModel)
+                ? massModel.Elements.Keys.ToHashSet()
+                : [];
+            var buildingWalls = allWalls.Where(w => IsOnMass(w, massIds)).ToList();
+            allWalls = allWalls.Except(buildingWalls).ToList();
+
             allWalls = SplitWallsByLevels(allWalls, levels, random);
 
             var wallsByLevel = allWalls.GroupBy(w => w.AdditionalProperties["Level"] ?? w.Transform.Origin.Z);
@@ -100,6 +109,7 @@ namespace WallsLOD200
             });
 
             output.Model.AddElements(JoinVerticalStacks(newWallsByLevel));
+            output.Model.AddElements(buildingWalls.Select(w => PassThrough(w, random)));
 
             return output;
         }
@@ -147,6 +157,28 @@ namespace WallsLOD200
                     AdditionalProperties = new Dictionary<string, object>(s.Key.AdditionalProperties)
                 }).ToList();
         }
+
+        /// <summary>
+        /// Copy a wall in the same form as the merged walls: a world-space centerline and a
+        /// transform that only lifts it to its elevation. Consumers such as the Revit wall
+        /// converter read the centerline alone.
+        /// </summary>
+        private static StandardWall PassThrough(StandardWall wall, Random random)
+        {
+            var world = wall.CenterLine.TransformedLine(wall.Transform);
+            var z = world.Start.Z;
+            var centerline = new Line(new Vector3(world.Start.X, world.Start.Y), new Vector3(world.End.X, world.End.Y));
+            return new StandardWall(centerline, wall.Thickness, wall.Height, random.NextMaterial(),
+                                    new Transform().Moved(0, 0, z), wallsVersion: wall.WallsVersion)
+            {
+                AdditionalProperties = new Dictionary<string, object>(wall.AdditionalProperties)
+            };
+        }
+
+        private static bool IsOnMass(StandardWall wall, HashSet<Guid> massIds) =>
+            wall.AdditionalProperties.TryGetValue("Parent", out var parent) &&
+            Guid.TryParse(parent?.ToString(), out var parentId) &&
+            massIds.Contains(parentId);
 
         private static double? ComputeLevelHeight(Level level, List<Level> levels)
         {
