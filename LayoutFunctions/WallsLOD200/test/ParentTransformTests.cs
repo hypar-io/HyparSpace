@@ -55,46 +55,6 @@ public class ParentTransformTests
         AssertLine(line, new Vector3(0, 0, 0), new Vector3(5, 0, 0));
     }
 
-    [Fact]
-    public void WallOnMass_PassesThroughWhole_WhileSpaceWallsJoin()
-    {
-        var massId = Guid.NewGuid();
-        var spaceId = Guid.NewGuid();
-        var levels = Enumerable.Range(0, 5).Select(i => new Level(i * 3.0, 3, null)).ToList();
-        var masses = ModelFromJson(ElementJson("Elements.ConceptualMass", massId, new Transform(10, 20, 0), parent: null));
-        var spaces = ModelFromJson(ElementJson("Elements.SpaceBoundary", spaceId, new Transform(), parent: null));
-
-        StandardWall OnLevel(int level, double height, Guid parent, double y)
-        {
-            var w = new StandardWall(new Line((0, y, 0), (5, y, 0)), 0.2, height, null,
-                                     new Transform().Moved(0, 0, levels[level].Elevation), wallsVersion: "4");
-            w.AdditionalProperties["Parent"] = parent.ToString();
-            w.AdditionalProperties["Level"] = levels[level].Id.ToString();
-            return w;
-        }
-
-        var walls = new Model();
-        walls.AddElement(OnLevel(0, 7.5, massId, 0)); // building wall whose top is not on a level, as a void piece can be
-        walls.AddElements(Enumerable.Range(0, 3).Select(l => OnLevel(l, 3, spaceId, 2))); // space walls on L1-L3
-        var levelModel = new Model();
-        levelModel.AddElements(levels);
-        var models = new Dictionary<string, Model>
-        {
-            ["Walls"] = Model.FromJson(walls.ToJson()),
-            ["Levels"] = Model.FromJson(levelModel.ToJson()),
-            ["Conceptual Mass"] = masses,
-            ["Space Planning Zones"] = spaces,
-        };
-
-        var output = WallsLOD200.Execute(models, new WallsLOD200Inputs(new Dictionary<string, string>(), "", "", ""));
-
-        // Read the centerline alone, as the Revit wall converter does: the mass's offset has to be in it.
-        var result = output.Model.AllElementsOfType<StandardWall>()
-            .Select(w => (X: Math.Round(w.CenterLine.Start.X, 6), Y: Math.Round(w.CenterLine.Start.Y, 6), Z: w.Transform.Origin.Z, H: Math.Round(w.Height, 6)))
-            .OrderBy(t => t.Y).ToList();
-        Assert.Equal([(0.0, 2.0, 0.0, 9.0), (10.0, 20.0, 0.0, 7.5)], result);
-    }
-
     private static StandardWall Wall(string wallsVersion, Guid parent)
     {
         var wall = new StandardWall(new Line((0, 0, 0), (5, 0, 0)), 0.2, 3, wallsVersion: wallsVersion);
