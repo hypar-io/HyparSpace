@@ -126,6 +126,13 @@ namespace WallsLOD200
             var byTop = new Dictionary<string, StandardWall>();
             foreach (var wall in walls.OrderBy(w => w.Transform.Origin.Z))
             {
+                // A wall removed in Hypar is stored with thickness 0, and Revit draws it as room
+                // separation lines on its base level only, so each level keeps its own.
+                if (wall.Thickness == 0)
+                {
+                    stackHeights[wall] = wall.Height;
+                    continue;
+                }
                 var line = wall.CenterLine.TransformedLine(wall.Transform);
                 if (byTop.Remove(Key(line, wall.Transform.Origin.Z, wall.Thickness), out var bottom))
                 {

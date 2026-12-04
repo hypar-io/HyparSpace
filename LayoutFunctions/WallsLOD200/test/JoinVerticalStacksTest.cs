@@ -40,8 +40,9 @@ public class JoinVerticalStacksTest
     /// <summary>A wall drawn on one level, from (x0, y) to (x1, y).</summary>
     private static StandardWall OnLevel(double x0, double x1, double y, int level, double height = 3, double thickness = 0.135)
     {
+        // wallsVersion lets the constructor accept thickness 0, the way Hypar stores a removed wall.
         var w = new StandardWall(new Line((x0, y, 0), (x1, y, 0)), thickness, height, null,
-                                 new Transform().Moved(0, 0, Levels[level].Elevation));
+                                 new Transform().Moved(0, 0, Levels[level].Elevation), wallsVersion: "4");
         w.AdditionalProperties["Level"] = Levels[level].Id.ToString();
         return w;
     }
@@ -100,5 +101,16 @@ public class JoinVerticalStacksTest
             OnLevel(0, 10, 0.15, 0, height: 6, thickness: 0.3));
 
         Assert.Equal([(-0.15, 6.0, 6.0, 10.0, 0.3), (0.0, 0.0, 6.0, 10.0, 0.6)], result);
+    }
+
+    [Fact]
+    public void Execute_RemovedWallOnEachLevel_StaysOnePerLevel()
+    {
+        // The same removed (thickness 0) wall on L1 and L2: Revit draws each as separation lines on its own level.
+        var result = Execute(
+            OnLevel(0, 10, 0, 0, thickness: 0),
+            OnLevel(0, 10, 0, 1, thickness: 0));
+
+        Assert.Equal([(0.0, 0.0, 3.0, 10.0, 0.0), (0.0, 3.0, 3.0, 10.0, 0.0)], result);
     }
 }
