@@ -52,6 +52,7 @@ namespace WallsLOD200
                 levels = levelsModel.AllElementsOfType<Level>().DistinctBy((x) => x.Elevation).ToList();
             }
 
+            allWalls = Parapets.SplitAtCover(allWalls, inputModels, levels);
             allWalls = SplitWallsByLevels(allWalls, levels, random);
 
             var wallsByLevel = allWalls.GroupBy(w => w.AdditionalProperties["Level"] ?? w.Transform.Origin.Z);
@@ -68,7 +69,8 @@ namespace WallsLOD200
                     {
                         // We sometimes get exceptions in TransformedLine if the transform is bad,
                         var transformedLine = wall.CenterLine.TransformedLine(wall.Transform);
-                        idx.AddItem(wall, transformedLine, wall.Thickness);
+                        // A wall's top piece rises past its story by its parapet (see SplitWallsByLevels).
+                        idx.AddItem(wall, transformedLine, wall.Thickness, (levelHeight ?? 3) + Parapets.Height(wall));
                     }
                     catch (Exception e)
                     {
@@ -87,7 +89,7 @@ namespace WallsLOD200
                         var wallVersion = g.Items[0].WallsVersion;
                         var mergedWall = new StandardWall(wall.Centerline,
                                                           wall.Thickness,
-                                                          levelHeight ?? 3,
+                                                          wall.Height,
                                                           random.NextMaterial(),
                                                           new Transform().Moved(0, 0, level.Elevation),
                                                           wallsVersion: wallVersion);
@@ -165,6 +167,8 @@ namespace WallsLOD200
                 }
 
                 double remainingHeight = wall.Height;
+                // Only the top piece rises past the wall's top into its parapet.
+                StandardWall? topPiece = null;
 
                 for (int i = sortedLevels.IndexOf(wallLevel); i < sortedLevels.Count - 1; i++)
                 {
@@ -189,9 +193,15 @@ namespace WallsLOD200
                     };
 
                     newWall.AdditionalProperties["Level"] = sortedLevels[i].Id.ToString();
+                    newWall.AdditionalProperties.Remove(Parapets.ParapetHeightKey);
                     newWalls.Add(newWall);
+                    topPiece = newWall;
 
                     remainingHeight -= segmentHeight;
+                }
+                if (topPiece != null && wall.AdditionalProperties.TryGetValue(Parapets.ParapetHeightKey, out var parapetHeight))
+                {
+                    topPiece.AdditionalProperties[Parapets.ParapetHeightKey] = parapetHeight;
                 }
             }
 

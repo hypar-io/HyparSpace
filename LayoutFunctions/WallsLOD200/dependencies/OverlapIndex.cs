@@ -3,9 +3,9 @@ using Elements.Geometry;
 namespace WallsLOD200;
 
 /// <summary>
-/// Represents a line with thickness (a "fat line").
+/// Represents a line with thickness (a "fat line") and the height of the wall it stands for.
 /// </summary>
-public readonly record struct FatLine(Line Centerline, double Thickness);
+public readonly record struct FatLine(Line Centerline, double Thickness, double Height);
 
 /// <summary>
 /// A connected set of overlapping segments and the fat-lines
@@ -44,6 +44,7 @@ public class OverlapMergeGroup<T>
         var lines = new List<FatLine>();
         Line? open = null;
         double openThick = double.NaN;
+        double openHeight = double.NaN;
 
         for (int i = 0; i < sList.Length - 1; i++)
         {
@@ -67,6 +68,7 @@ public class OverlapMergeGroup<T>
             double high = active.Max(s => s.Offset + s.OffsetTolerance);
             double thick = high - low;
             double offC = 0.5 * (low + high);
+            double height = active.Max(s => s.Height);
 
             // if projected length is shorter than it is thick, skip it entirely
             if ((s1 - s0) < thick)
@@ -87,8 +89,8 @@ public class OverlapMergeGroup<T>
             }
             var slice = new Line(start, end);
 
-            // 5. merge with previous slice if thickness matches
-            if (open is not null && Math.Abs(thick - openThick) < Vector3.EPSILON)
+            // 5. merge with previous slice if thickness and height match
+            if (open is not null && Math.Abs(thick - openThick) < Vector3.EPSILON && Math.Abs(height - openHeight) < Vector3.EPSILON)
             {
                 open = new Line(open.Start, end);
             }
@@ -96,15 +98,16 @@ public class OverlapMergeGroup<T>
             {
                 if (open is not null)
                 {
-                    lines.Add(new FatLine(open, openThick));
+                    lines.Add(new FatLine(open, openThick, openHeight));
                 }
                 open = slice;
                 openThick = thick;
+                openHeight = height;
             }
         }
         if (open is not null)
         {
-            lines.Add(new FatLine(open, openThick));
+            lines.Add(new FatLine(open, openThick, openHeight));
         }
 
         FatLines = lines;
@@ -114,9 +117,10 @@ public class OverlapMergeGroup<T>
 /// <summary>
 /// Internal record to track segment data for processing.
 /// </summary>
-readonly struct SegmentRecord<T>(T payload, double angle, double offset, double minS, double maxS, double offsetTolerance)
+readonly struct SegmentRecord<T>(T payload, double angle, double offset, double minS, double maxS, double offsetTolerance, double height)
 {
     public readonly T Payload = payload;
+    public readonly double Height = height;
     public readonly double Angle = angle;
     public readonly double Offset = offset;
     public readonly double MinS = minS, MaxS = maxS;
@@ -147,9 +151,13 @@ public class OverlapIndex<T>(double angleTolerance = 1e-3, double longTolerance 
     /// Full thickness of the "fat line".
     /// Internally we use half-thickness = thickness / 2.
     /// </param>
-    public void AddItem(T item, Line line, double thickness)
+    /// <param name="height">
+    /// Height of the wall the segment stands for. Where segments overlap, the merged
+    /// fat line takes the greatest height, and slices of different heights stay separate fat lines.
+    /// </param>
+    public void AddItem(T item, Line line, double thickness, double height = 0)
     {
-        var rec = Canonicalise(item, line, thickness * 0.5);
+        var rec = Canonicalise(item, line, thickness * 0.5, height);
         _records.Add(rec);
     }
 
@@ -219,7 +227,7 @@ public class OverlapIndex<T>(double angleTolerance = 1e-3, double longTolerance 
     /// <summary>
     /// Converts a line segment into a canonical internal representation.
     /// </summary>
-    private static SegmentRecord<T> Canonicalise(T item, Line line, double perpTol)
+    private static SegmentRecord<T> Canonicalise(T item, Line line, double perpTol, double height)
     {
         // ---- 1. basic checks ------------------------------------------------
         var p0 = line.Start;
@@ -256,7 +264,8 @@ public class OverlapIndex<T>(double angleTolerance = 1e-3, double longTolerance 
             offset,
             Math.Min(s0, s1),
             Math.Max(s0, s1),
-            perpTol);
+            perpTol,
+            height);
     }
 
     /// <summary>

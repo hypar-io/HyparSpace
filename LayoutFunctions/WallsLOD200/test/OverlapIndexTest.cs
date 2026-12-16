@@ -272,4 +272,20 @@ public class OverlapIndexTest
         var group = lineGroups.First();
         Assert.Single(group.FatLines);
     }
+
+    [Fact]
+    public void OverlappingSegmentsOfDifferentHeights_SplitWhereTheGreaterHeightStarts()
+    {
+        var idx = new OverlapIndex<int>();
+        idx.AddItem(1, new Line((0, 0, 0), (2, 0, 0)), 0.2, 3);
+        idx.AddItem(2, new Line((1, 0, 0), (3, 0, 0)), 0.2, 4);
+
+        var fatLines = Assert.Single(idx.GetOverlapGroups()).FatLines.OrderBy(l => l.Height).ToList();
+
+        Assert.Equal(2, fatLines.Count);
+        Assert.Equal(3, fatLines[0].Height);
+        Assert.Equal(1, fatLines[0].Centerline.Length(), 6);
+        Assert.Equal(4, fatLines[1].Height);
+        Assert.Equal(2, fatLines[1].Centerline.Length(), 6);
+    }
 }
