@@ -128,6 +128,21 @@ public class MassWallCoverTests
     }
 
     [Fact]
+    public void RemovedBuildingWall_IsDropped_RemovedSpaceWallIsNot()
+    {
+        var mass = Guid.NewGuid();
+        var removed = Wall(mass, (0, 0), (10, 0), height: 3);
+        removed.Thickness = 0;
+        var spaceWall = new StandardWall(new Line(new Vector3(0, 20), new Vector3(10, 20)), 0, 3, wallsVersion: "4");
+        spaceWall.AdditionalProperties["Level"] = L0.ToString();
+
+        var output = Walls(Run([removed, spaceWall], Mass(mass, (0, 0), (10, 10), L0, L1, 3)));
+
+        var kept = Assert.Single(output);
+        Assert.Equal(20, kept.CenterLine.TransformedLine(kept.Transform).Start.Y, 6);
+    }
+
+    [Fact]
     public void UnreadableCoverOutline_LeavesTheWallAtStoryHeightWithAWarning()
     {
         var podium = Guid.NewGuid();

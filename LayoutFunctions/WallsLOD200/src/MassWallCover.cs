@@ -95,16 +95,26 @@ namespace WallsLOD200
         }
 
         /// <summary>
-        /// Each wall less the stretches where another mass of its building that spans the wall's story covers it in plan (the editor's
-        /// Building.outsideWallOutlines): the walls on a face two masses share, and a wall inside another mass. Covering footprints are
-        /// grown by <see cref="MassContactTolerance"/>, so masses that nearly touch count as touching. Run on walls split by level.
+        /// Each wall less what the editor doesn't show of a mass's walls: a removed wall, which it stores with no thickness, and the
+        /// stretches where another mass of its building that spans the wall's story covers it in plan (Building.outsideWallOutlines),
+        /// such as the walls on a face two masses share and a wall inside another mass. Covering footprints are grown by
+        /// <see cref="MassContactTolerance"/>, so masses that nearly touch count as touching. Run on walls split by level.
         /// </summary>
-        public List<StandardWall> RemoveCoveredStretches(IEnumerable<StandardWall> walls)
+        public List<StandardWall> RemoveHiddenWalls(IEnumerable<StandardWall> walls)
         {
             var result = new List<StandardWall>();
             foreach (var wall in walls)
             {
-                if (MassOf(wall) is not Mass mass || mass.BuildingId == null || wall.Thickness < Vector3.EPSILON)
+                if (MassOf(wall) is not Mass mass)
+                {
+                    result.Add(wall);
+                    continue;
+                }
+                if (wall.Thickness < Vector3.EPSILON)
+                {
+                    continue;
+                }
+                if (mass.BuildingId == null)
                 {
                     result.Add(wall);
                     continue;

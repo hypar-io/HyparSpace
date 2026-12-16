@@ -55,7 +55,7 @@ namespace WallsLOD200
 
             var massWallCover = new MassWallCover(inputModels, allLevels, output.Warnings);
             allWalls = massWallCover.SplitAtParapetCover(allWalls);
-            allWalls = massWallCover.RemoveCoveredStretches(SplitWallsByLevels(allWalls, levels, random));
+            allWalls = massWallCover.RemoveHiddenWalls(SplitWallsByLevels(allWalls, levels, random));
 
             var wallsByLevel = allWalls.GroupBy(w => w.AdditionalProperties["Level"] ?? w.Transform.Origin.Z);
 
