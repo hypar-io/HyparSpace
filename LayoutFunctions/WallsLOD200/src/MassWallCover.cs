@@ -77,7 +77,7 @@ namespace WallsLOD200
                 {
                     var height = OwnOrSharedHeight(wall, wallsByMass[mass.Id].Where(other => ReachesTop(other, mass)));
                     var cover = height > 0 ? ParapetCover(wall, mass, wallsByMass) : new List<Profile>();
-                    foreach (var (piece, covered) in SplitAt(wall, cover))
+                    foreach (var (piece, covered) in SplitAt(wall, cover, null))
                     {
                         piece.AdditionalProperties[ParapetHeightKey] = covered ? 0 : height;
                         result.Add(piece);
@@ -97,8 +97,8 @@ namespace WallsLOD200
         /// <summary>
         /// Each wall less what the editor doesn't show of a mass's walls: a removed wall, which it stores with no thickness, and the
         /// stretches where another mass of its building that spans the wall's story covers it in plan (Building.outsideWallOutlines),
-        /// such as the walls on a face two masses share and a wall inside another mass. Covering footprints are grown by
-        /// <see cref="MassContactTolerance"/>, so masses that nearly touch count as touching. Run on walls split by level.
+        /// such as the walls on a face two masses share and a wall inside another mass. It tests the wall's inner face, which is on its
+        /// mass's edge, against the other masses' <see cref="Mass.ContactFootprint"/>s. Run on walls split by level.
         /// </summary>
         public List<StandardWall> RemoveHiddenWalls(IEnumerable<StandardWall> walls)
         {
@@ -123,13 +123,15 @@ namespace WallsLOD200
                 var top = bottom + wall.Height;
                 try
                 {
+                    var bounds = PlanBounds(wall.CenterLine.TransformedLine(wall.Transform), wall.Thickness);
                     var cover = _masses.Values
                         .Where(other => other != mass && other.BuildingId == mass.BuildingId)
                         // The editor's spansStory.
                         .Where(other => other.Base <= bottom + Vector3.EPSILON && other.Top >= top - Vector3.EPSILON)
-                        .SelectMany(other => Profile.Offset([other.Footprint], MassContactTolerance, ClipperTolerance))
+                        .Where(other => Overlaps(other.ContactBounds, bounds))
+                        .SelectMany(other => other.ContactFootprint)
                         .ToList();
-                    result.AddRange(SplitAt(wall, cover).Where(piece => !piece.covered).Select(piece => piece.wall));
+                    result.AddRange(SplitAt(wall, cover, mass.Footprint).Where(piece => !piece.covered).Select(piece => piece.wall));
                 }
                 catch (Exception e)
                 {
@@ -200,14 +202,30 @@ namespace WallsLOD200
         }
 
         /// <summary>
-        /// The wall split where its centerline goes in and out of <paramref name="cover"/> in plan, each piece with whether the cover
-        /// covers it; the wall itself when the cover doesn't split it.
+        /// The wall split where a line along it goes in and out of <paramref name="cover"/> in plan, each piece with whether the cover
+        /// covers it; the wall itself when the cover doesn't split it. The line is the wall's centerline, or, with
+        /// <paramref name="massFootprint"/>, its face toward that footprint: the editor's wall BaseLine on the mass's edge.
         /// </summary>
-        private static List<(StandardWall wall, bool covered)> SplitAt(StandardWall wall, List<Profile> cover)
+        private static List<(StandardWall wall, bool covered)> SplitAt(StandardWall wall, List<Profile> cover, Profile? massFootprint)
         {
+            if (cover.Count == 0)
+            {
+                return [(wall, false)];
+            }
             var world = wall.CenterLine.TransformedLine(wall.Transform);
             var start = new Vector3(world.Start.X, world.Start.Y);
             var end = new Vector3(world.End.X, world.End.Y);
+            if (massFootprint != null)
+            {
+                var direction = (end - start).Unitized();
+                var normal = new Vector3(-direction.Y, direction.X);
+                var middle = (start + end) / 2;
+                var toward = Inside(massFootprint, middle + normal * wall.Thickness) ? normal
+                    : Inside(massFootprint, middle - normal * wall.Thickness) ? normal.Negate()
+                    : new Vector3();
+                start += toward * (wall.Thickness / 2);
+                end += toward * (wall.Thickness / 2);
+            }
             var plan = new Line(start, end);
             var cuts = new SortedSet<double> { 0, 1 };
             foreach (var edge in cover.SelectMany(profile => profile.Segments()))
@@ -268,7 +286,26 @@ namespace WallsLOD200
         }
 
         /// <summary>A conceptual mass: its building, top level, footprint in world plan, and base and top elevations.</summary>
-        private record Mass(Guid Id, Guid? BuildingId, string? TopLevelId, Profile Footprint, double Base, double Top);
+        private record Mass(Guid Id, Guid? BuildingId, string? TopLevelId, Profile Footprint, double Base, double Top)
+        {
+            /// <summary>
+            /// The footprint grown by twice <see cref="MassContactTolerance"/>: the editor joins two footprints closer than that, each grown
+            /// by the tolerance and shrunk back (joinFootprintsInContact), so another mass's wall face on it is on a face they share.
+            /// </summary>
+            public List<Profile> ContactFootprint { get; } = Profile.Offset([Footprint], 2 * MassContactTolerance, ClipperTolerance);
+
+            /// <summary>The plan bounds of <see cref="ContactFootprint"/>.</summary>
+            public BBox3 ContactBounds { get; } = Expanded(new BBox3(Footprint.Perimeter.Vertices), 2 * MassContactTolerance);
+        }
+
+        /// <summary>The plan bounds of a wall's centerline grown by its thickness, which hold its faces.</summary>
+        private static BBox3 PlanBounds(Line line, double thickness) => Expanded(new BBox3(new[] { line.Start, line.End }), thickness);
+
+        private static BBox3 Expanded(BBox3 bounds, double margin) =>
+            new(new Vector3(bounds.Min.X - margin, bounds.Min.Y - margin), new Vector3(bounds.Max.X + margin, bounds.Max.Y + margin));
+
+        private static bool Overlaps(BBox3 a, BBox3 b) =>
+            a.Min.X <= b.Max.X && b.Min.X <= a.Max.X && a.Min.Y <= b.Max.Y && b.Min.Y <= a.Max.Y;
 
         /// <summary>
         /// A mass's footprint in world plan and its base and top elevations (the editor's getBaseLevelElevation, 0 without a level, and

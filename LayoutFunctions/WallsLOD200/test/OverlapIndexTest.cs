@@ -317,4 +317,17 @@ public class OverlapIndexTest
         Assert.Equal(1, fatLines[0].Centerline.Length(), 6);
         Assert.Equal(1, fatLines[1].Centerline.Length(), 6);
     }
+
+    [Fact]
+    public void SliceShorterThanItIsThick_AtTheEnd_EndsTheOpenFatLine()
+    {
+        // Item 2 (taller) ends 0.05 m before item 1 does: the last slice is shorter than the 0.2 m thickness.
+        var idx = new OverlapIndex<int>();
+        idx.AddItem(1, new Line((0, 0, 0), (2, 0, 0)), 0.2, 3);
+        idx.AddItem(2, new Line((0, 0, 0), (1.95, 0, 0)), 0.2, 4);
+
+        var fatLine = Assert.Single(Assert.Single(idx.GetOverlapGroups()).FatLines);
+
+        Assert.Equal(2, fatLine.Centerline.Length(), 6);
+    }
 }

@@ -63,6 +63,8 @@ public class OverlapMergeGroup<T>
                              .ToList();
             if (active.Count == 0)
             {
+                // A stretch no segment covers ends the short slices before it: none of it is bridged.
+                skippedFrom = null;
                 continue;
             }
 

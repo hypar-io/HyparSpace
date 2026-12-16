@@ -83,6 +83,24 @@ public class MassWallCoverTests
         Assert.Equal(2, output.Count);
     }
 
+    [Theory]
+    // 5 mm apart: the editor joins footprints closer than 2 cm, so the faces are one shared face with no wall.
+    [InlineData(0.005, 0)]
+    // 5 cm apart: two faces, each with its wall. The two 0.2 m walls overlap in the gap, so the per-level merge makes them one.
+    [InlineData(0.05, 1)]
+    public void FacesOfTwoMassesOfABuilding_ShareOnlyWithinTheContactTolerance(double gap, int wallsOnTheFaces)
+    {
+        var west = Guid.NewGuid();
+        var east = Guid.NewGuid();
+        var walls = new[] { Wall(west, (10, 0), (10, 10), height: 3), Wall(east, (10 + gap, 10), (10 + gap, 0), height: 3) };
+
+        var output = Walls(Run(walls,
+            Mass(west, (0, 0), (10, 10), L0, L1, 3),
+            Mass(east, (10 + gap, 0), (20, 10), L0, L1, 3)));
+
+        Assert.Equal(wallsOnTheFaces, output.Count);
+    }
+
     [Fact]
     public void FaceTwoMassesShare_HasAWallOnlyAboveTheLowerMass()
     {
