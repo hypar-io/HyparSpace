@@ -46,13 +46,15 @@ namespace WallsLOD200
                 .ToList()
                 .ForEach(w => w.Thickness = unitSystem.Equals("metric") ? 0.135 : 0.13335);
 
-            var levels = new List<Level>();
+            var allLevels = new List<Level>();
             if (inputModels.TryGetValue("Levels", out var levelsModel))
             {
-                levels = levelsModel.AllElementsOfType<Level>().DistinctBy((x) => x.Elevation).ToList();
+                allLevels = levelsModel.AllElementsOfType<Level>().ToList();
             }
+            var levels = allLevels.DistinctBy((x) => x.Elevation).ToList();
 
-            allWalls = Parapets.SplitAtCover(allWalls, inputModels, levels);
+            // A mass's level may be one of two at the same elevation, so its parapet reads every level.
+            allWalls = Parapets.SplitAtCover(allWalls, inputModels, allLevels, output.Warnings);
             allWalls = SplitWallsByLevels(allWalls, levels, random);
 
             var wallsByLevel = allWalls.GroupBy(w => w.AdditionalProperties["Level"] ?? w.Transform.Origin.Z);
