@@ -4,7 +4,7 @@ using Newtonsoft.Json.Linq;
 
 namespace WallsLOD200.Tests;
 
-public class ParapetTests
+public class MassWallCoverTests
 {
     private static readonly Guid L0 = Guid.NewGuid(), L1 = Guid.NewGuid(), L2 = Guid.NewGuid();
     private static readonly Guid BuildingId = Guid.NewGuid();
@@ -37,79 +37,94 @@ public class ParapetTests
         Assert.Equal(3.0, Assert.Single(output).Height);
     }
 
-    [Fact]
-    public void PodiumParapet_StopsUnderTheTowerOnIt()
-    {
-        var podium = Guid.NewGuid();
-        var tower = Guid.NewGuid();
-        var walls = new[] { Wall(podium, (0, 0), (10, 0), height: 3, parapet: 1), Wall(tower, (0, 0), (5, 0), height: 3, level: L1) };
-
-        var output = Walls(Run(walls,
-            Mass(podium, (0, 0), (10, 10), L0, L1, 3),
-            Mass(tower, (0, 0), (5, 10), L1, L2, 3)));
-
-        var pieces = OnL0(output);
-        Assert.Equal(2, pieces.Count);
-        Assert.Contains(pieces, p => p.Height == 3 && Spans(p.Line, 0, 5));
-        Assert.Contains(pieces, p => p.Height == 4 && Spans(p.Line, 5, 10));
-    }
-
-    [Fact]
-    public void StretchShorterThanTheWallIsThick_JoinsTheNextPiece()
-    {
-        var podium = Guid.NewGuid();
-        var tower = Guid.NewGuid();
-        // The tower starts 0.15 m along the 0.2 m podium wall.
-        var walls = new[] { Wall(podium, (0, 0), (10, 0), height: 3, parapet: 1), Wall(tower, (0.15, 0), (5, 0), height: 3, level: L1) };
-
-        var output = Walls(Run(walls,
-            Mass(podium, (0, 0), (10, 10), L0, L1, 3),
-            Mass(tower, (0.15, 0), (5, 10), L1, L2, 3)));
-
-        var pieces = OnL0(output);
-        Assert.Equal(2, pieces.Count);
-        Assert.Contains(pieces, p => p.Height == 3 && Spans(p.Line, 0, 5));
-        Assert.Contains(pieces, p => p.Height == 4 && Spans(p.Line, 5, 10));
-    }
-
-    [Fact]
-    public void TowerOnALevelSharingAnotherLevelsElevation_StillStopsTheParapet()
+    [Theory]
+    // The tower flush with the podium's corner.
+    [InlineData(0.0, false)]
+    // The tower 0.15 m along the 0.2 m podium wall: the stretch before it is shorter than the wall is thick.
+    [InlineData(0.15, false)]
+    // The podium's top level is the first of two levels at 3 m, the one the per-level merge reads, and the tower mass stands on the other.
+    [InlineData(0.0, true)]
+    public void PodiumParapet_StopsUnderTheTowerOnIt(double towerStart, bool podiumTopSharesTheTowersElevation)
     {
         var podium = Guid.NewGuid();
         var tower = Guid.NewGuid();
         var sameElevationAsL1 = Guid.NewGuid();
-        var walls = new[] { Wall(podium, (0, 0), (10, 0), height: 3, parapet: 1), Wall(tower, (0, 0), (5, 0), height: 3, level: L1) };
+        var walls = new[] { Wall(podium, (0, 0), (10, 0), height: 3, parapet: 1), Wall(tower, (towerStart, 0), (5, 0), height: 3, level: podiumTopSharesTheTowersElevation ? sameElevationAsL1 : L1) };
 
-        // The level listed first at 3 m is the one the per-level merge keeps; the tower is on the other.
-        var output = Walls(Run(walls, [new Level(3, 3, null, id: sameElevationAsL1)],
-            Mass(podium, (0, 0), (10, 10), L0, sameElevationAsL1, 3),
-            Mass(tower, (0, 0), (5, 10), L1, L2, 3)));
+        var output = Walls(Run(walls, podiumTopSharesTheTowersElevation ? [new Level(3, 3, null, id: sameElevationAsL1)] : [],
+            Mass(podium, (0, 0), (10, 10), L0, podiumTopSharesTheTowersElevation ? sameElevationAsL1 : L1, 3),
+            Mass(tower, (towerStart, 0), (5, 10), L1, L2, 3)));
 
         var pieces = OnL0(output);
+        Assert.Equal(2, pieces.Count);
         Assert.Contains(pieces, p => p.Height == 3 && Spans(p.Line, 0, 5));
         Assert.Contains(pieces, p => p.Height == 4 && Spans(p.Line, 5, 10));
     }
 
     [Fact]
-    public void WallOnAFaceAnotherMassOfTheBuildingCovers_HasNoParapet()
+    public void FaceTwoMassesShare_HasNoWall()
     {
         var west = Guid.NewGuid();
         var east = Guid.NewGuid();
         var walls = new[]
         {
-            Wall(west, (0, 0), (10, 0), height: 3, parapet: 1),
-            Wall(west, (10, 0), (10, 10), height: 3, parapet: 1),
-            Wall(east, (10, 10), (10, 0), height: 3, parapet: 1),
+            Wall(west, (0, 0), (10, 0), height: 6),
+            Wall(west, (10, 0), (10, 10), height: 6),
+            Wall(east, (10, 10), (10, 0), height: 6),
+            Wall(east, (10, 0), (20, 0), height: 6),
         };
 
         var output = Walls(Run(walls,
-            Mass(west, (0, 0), (10, 10), L0, L1, 3),
-            Mass(east, (10, 0), (20, 10), L0, L1, 3)));
+            Mass(west, (0, 0), (10, 10), L0, L2, 6),
+            Mass(east, (10, 0), (20, 10), L0, L2, 6)));
 
-        // The two walls on the shared face merge into one, which the editor shows nowhere and raises no parapet from.
-        var shared = Assert.Single(output, w => Math.Abs(w.CenterLine.TransformedLine(w.Transform).Start.X - 10) < 1e-6);
-        Assert.Equal(3.0, shared.Height);
-        Assert.Equal(4.0, Assert.Single(output, w => w != shared).Height);
+        Assert.Empty(OnFace(output, 10));
+        // The two south walls merge into one on each story.
+        Assert.Equal(2, output.Count);
+    }
+
+    [Fact]
+    public void FaceTwoMassesShare_HasAWallOnlyAboveTheLowerMass()
+    {
+        var tall = Guid.NewGuid();
+        var low = Guid.NewGuid();
+        var walls = new[] { Wall(tall, (10, 0), (10, 10), height: 6), Wall(low, (10, 10), (10, 0), height: 3) };
+
+        var output = Walls(Run(walls,
+            Mass(tall, (0, 0), (10, 10), L0, L2, 6),
+            Mass(low, (10, 0), (20, 10), L0, L1, 3)));
+
+        var face = Assert.Single(OnFace(output, 10));
+        Assert.Equal(3, face.Transform.Origin.Z, 6);
+    }
+
+    [Fact]
+    public void FaceMassesOfTwoBuildingsShare_HasTheirWallsMergedIntoOne()
+    {
+        var west = Guid.NewGuid();
+        var east = Guid.NewGuid();
+        var walls = new[] { Wall(west, (10, 0), (10, 10), height: 3), Wall(east, (10, 10), (10, 0), height: 3) };
+
+        var output = Walls(Run(walls,
+            Mass(west, (0, 0), (10, 10), L0, L1, 3),
+            Mass(east, (10, 0), (20, 10), L0, L1, 3, building: Guid.NewGuid())));
+
+        Assert.Single(OnFace(output, 10));
+    }
+
+    [Fact]
+    public void WallInsideAnotherMassOfTheBuilding_IsRemoved()
+    {
+        var west = Guid.NewGuid();
+        var east = Guid.NewGuid();
+        // The masses overlap from x = 8 to 10.
+        var walls = new[] { Wall(west, (10, 0), (10, 10), height: 3), Wall(east, (8, 10), (8, 0), height: 3) };
+
+        var output = Walls(Run(walls,
+            Mass(west, (0, 0), (10, 10), L0, L1, 3),
+            Mass(east, (8, 0), (18, 10), L0, L1, 3)));
+
+        Assert.Empty(output);
     }
 
     [Fact]
@@ -129,7 +144,7 @@ public class ParapetTests
     }
 
     [Fact]
-    public void WallsWithoutConceptualMass_KeepTheirStoryHeight()
+    public void WallsWithoutConceptualMass_HaveTheirStoryHeight()
     {
         var output = Walls(Run([Wall(Guid.NewGuid(), (0, 0), (10, 0), height: 3, parapet: 1)]));
 
@@ -138,6 +153,13 @@ public class ParapetTests
 
     private static bool Spans(Line line, double fromX, double toX) =>
         Math.Abs(Math.Min(line.Start.X, line.End.X) - fromX) < 1e-6 && Math.Abs(Math.Max(line.Start.X, line.End.X) - toX) < 1e-6;
+
+    /// <summary>The walls along x = <paramref name="x"/>, within 0.3 m.</summary>
+    private static List<StandardWall> OnFace(List<StandardWall> walls, double x) => walls.Where(w =>
+    {
+        var line = w.CenterLine.TransformedLine(w.Transform);
+        return Math.Abs(line.Start.X - line.End.X) < 1e-6 && Math.Abs(line.Start.X - x) < 0.3;
+    }).ToList();
 
     private static List<(Line Line, double Height)> OnL0(List<StandardWall> walls) =>
         walls.Where(w => w.Transform.Origin.Z < 1).Select(w => (w.CenterLine.TransformedLine(w.Transform), w.Height)).ToList();
@@ -159,12 +181,12 @@ public class ParapetTests
         wall.AdditionalProperties["Boundary"] = JObject.FromObject(new Polygon(a, b, b + outward * thickness, a + outward * thickness));
         if (parapet.HasValue)
         {
-            wall.AdditionalProperties[Parapets.ParapetHeightKey] = parapet.Value;
+            wall.AdditionalProperties[MassWallCover.ParapetHeightKey] = parapet.Value;
         }
         return wall;
     }
 
-    private static JObject Mass(Guid id, (double X, double Y) min, (double X, double Y) max, Guid level, Guid topLevel, double height)
+    private static JObject Mass(Guid id, (double X, double Y) min, (double X, double Y) max, Guid level, Guid topLevel, double height, Guid? building = null)
     {
         var corners = new[] { (min.X, min.Y), (max.X, min.Y), (max.X, max.Y), (min.X, max.Y) };
         return new JObject
@@ -173,7 +195,7 @@ public class ParapetTests
             ["Id"] = id.ToString(),
             ["Name"] = "Mass",
             ["Transform"] = JObject.FromObject(new Transform()),
-            ["Parent"] = BuildingId.ToString(),
+            ["Parent"] = (building ?? BuildingId).ToString(),
             ["Level"] = level.ToString(),
             ["Top Level"] = topLevel.ToString(),
             ["Height"] = height,
@@ -206,17 +228,17 @@ public class ParapetTests
         };
         if (masses.Length > 0)
         {
-            var building = new JObject
+            var buildings = masses.Select(mass => (string)mass["Parent"]!).Distinct().Select(id => new JObject
             {
                 ["discriminator"] = "Elements.Building",
-                ["Id"] = BuildingId.ToString(),
+                ["Id"] = id,
                 ["Name"] = "Building",
                 ["Transform"] = JObject.FromObject(new Transform()),
-            };
+            });
             var json = new JObject
             {
                 ["Transform"] = JObject.FromObject(new Transform()),
-                ["Elements"] = new JObject(masses.Append(building).Select(e => new JProperty((string)e["Id"]!, e))),
+                ["Elements"] = new JObject(masses.Concat(buildings).Select(e => new JProperty((string)e["Id"]!, e))),
             };
             models["Conceptual Mass"] = Model.FromJson(json.ToString());
         }

@@ -45,6 +45,9 @@ public class OverlapMergeGroup<T>
         Line? open = null;
         double openThick = double.NaN;
         double openHeight = double.NaN;
+        // Where the slices shorter than they are thick since the last placed slice start, and where the last one ends.
+        double? skippedFrom = null;
+        double skippedTo = double.NaN;
 
         for (int i = 0; i < sList.Length - 1; i++)
         {
@@ -70,25 +73,25 @@ public class OverlapMergeGroup<T>
             double offC = 0.5 * (low + high);
             double height = active.Max(s => s.Height);
 
-            // if projected length is shorter than it is thick, skip it entirely
+            // A slice shorter than it is thick starts no fat line of its own: the next fat line starts where it starts,
+            // or the open one runs on over it.
             if ((s1 - s0) < thick)
             {
-                // do NOT start or extend any “open” fat‐line here
-                // let the next interval (if it exists) reconnect as needed.
+                skippedFrom ??= s0;
+                skippedTo = s1;
                 continue;
             }
 
             // 4. build centerline for this slice
-            var start = new Vector3(u.X * s0 + n.X * offC,
-                                    u.Y * s0 + n.Y * offC, 0);
+            double from = open is null && skippedFrom is double leading ? leading : s0;
+            var start = new Vector3(u.X * from + n.X * offC,
+                                    u.Y * from + n.Y * offC, 0);
             var end = new Vector3(u.X * s1 + n.X * offC,
                                     u.Y * s1 + n.Y * offC, 0);
             if ((start - end).Length() < Vector3.EPSILON)
             {
                 continue;
             }
-            var slice = new Line(start, end);
-
             // 5. merge with previous slice if thickness and height match
             if (open is not null && Math.Abs(thick - openThick) < Vector3.EPSILON && Math.Abs(height - openHeight) < Vector3.EPSILON)
             {
@@ -99,14 +102,26 @@ public class OverlapMergeGroup<T>
                 if (open is not null)
                 {
                     lines.Add(new FatLine(open, openThick, openHeight));
+                    if (skippedFrom is double gap)
+                    {
+                        start = new Vector3(u.X * gap + n.X * offC, u.Y * gap + n.Y * offC, 0);
+                    }
                 }
-                open = slice;
+                open = new Line(start, end);
                 openThick = thick;
                 openHeight = height;
             }
+            skippedFrom = null;
         }
         if (open is not null)
         {
+            if (skippedFrom is not null)
+            {
+                // The open fat line runs on over the short slices at the end.
+                var along = open.End - open.Start;
+                var end = open.Start + along.Unitized() * (skippedTo - (u.X * open.Start.X + u.Y * open.Start.Y));
+                open = new Line(open.Start, end);
+            }
             lines.Add(new FatLine(open, openThick, openHeight));
         }
 

@@ -53,9 +53,9 @@ namespace WallsLOD200
             }
             var levels = allLevels.DistinctBy((x) => x.Elevation).ToList();
 
-            // A mass's level may be one of two at the same elevation, so its parapet reads every level.
-            allWalls = Parapets.SplitAtCover(allWalls, inputModels, allLevels, output.Warnings);
-            allWalls = SplitWallsByLevels(allWalls, levels, random);
+            var massWallCover = new MassWallCover(inputModels, allLevels, output.Warnings);
+            allWalls = massWallCover.SplitAtParapetCover(allWalls);
+            allWalls = massWallCover.RemoveCoveredStretches(SplitWallsByLevels(allWalls, levels, random));
 
             var wallsByLevel = allWalls.GroupBy(w => w.AdditionalProperties["Level"] ?? w.Transform.Origin.Z);
 
@@ -72,7 +72,7 @@ namespace WallsLOD200
                         // We sometimes get exceptions in TransformedLine if the transform is bad,
                         var transformedLine = wall.CenterLine.TransformedLine(wall.Transform);
                         // A wall's top piece rises past its story by its parapet (see SplitWallsByLevels).
-                        idx.AddItem(wall, transformedLine, wall.Thickness, (levelHeight ?? 3) + Parapets.Height(wall));
+                        idx.AddItem(wall, transformedLine, wall.Thickness, (levelHeight ?? 3) + MassWallCover.ParapetHeight(wall));
                     }
                     catch (Exception e)
                     {
@@ -195,15 +195,15 @@ namespace WallsLOD200
                     };
 
                     newWall.AdditionalProperties["Level"] = sortedLevels[i].Id.ToString();
-                    newWall.AdditionalProperties.Remove(Parapets.ParapetHeightKey);
+                    newWall.AdditionalProperties.Remove(MassWallCover.ParapetHeightKey);
                     newWalls.Add(newWall);
                     topPiece = newWall;
 
                     remainingHeight -= segmentHeight;
                 }
-                if (topPiece != null && wall.AdditionalProperties.TryGetValue(Parapets.ParapetHeightKey, out var parapetHeight))
+                if (topPiece != null && wall.AdditionalProperties.TryGetValue(MassWallCover.ParapetHeightKey, out var parapetHeight))
                 {
-                    topPiece.AdditionalProperties[Parapets.ParapetHeightKey] = parapetHeight;
+                    topPiece.AdditionalProperties[MassWallCover.ParapetHeightKey] = parapetHeight;
                 }
             }
 
