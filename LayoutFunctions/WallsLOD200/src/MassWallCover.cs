@@ -84,7 +84,8 @@ namespace WallsLOD200
                 {
                     var height = OwnOrSharedHeight(wall, wallsByMass[mass.Id].Where(other => ReachesTop(other, mass)));
                     var cover = height > 0 ? ParapetCover(wall, mass, wallsByMass, footprints) : new List<Profile>();
-                    foreach (var (piece, covered) in SplitAt(wall, cover, null))
+                    // A centerline along the edge of a covering wall's outline is under it: the parapet stops at that wall's outer face.
+                    foreach (var (piece, covered) in SplitAt(wall, cover, null, coverIncludesEdges: true))
                     {
                         piece.AdditionalProperties[ParapetHeightKey] = covered ? 0 : height;
                         result.Add(piece);
@@ -188,7 +189,9 @@ namespace WallsLOD200
 
         /// <summary>
         /// The plan outlines a wall's parapet stops under (the editor's Building.wallTop cover): each mass of the wall's building that
-        /// stands on or rises past its mass's top and overlaps its mass or the wall, and that mass's walls that have thickness.
+        /// stands on or rises past its mass's top and overlaps its mass, the wall, or one of the wall's neighbors beside it on that
+        /// mass (its walls that have thickness), with those walls. A taller mass beside a lower one only touches it, but its walls
+        /// overlap the lower mass's wall at their shared corner, so the lower parapet stops at the taller wall's outer face.
         /// </summary>
         private List<Profile> ParapetCover(StandardWall wall, Mass mass, ILookup<Guid, StandardWall> wallsByMass, Dictionary<Guid, Profile?> footprints)
         {
@@ -202,13 +205,15 @@ namespace WallsLOD200
                 .Where(other => other != mass && other.BuildingId == mass.BuildingId)
                 // The editor's risesPast.
                 .Where(other => other.Base < mass.Top + Vector3.EPSILON && other.Top > mass.Top + Vector3.EPSILON)
-                .Where(other => (Overlaps(mass.Bounds, other.Bounds) && Overlap(mass.Footprint, other.Footprint))
-                    || (wallFootprint != null && Overlaps(wallBounds, other.Bounds) && Overlap(wallFootprint, other.Footprint)))
-                .SelectMany(other => wallsByMass[other.Id]
+                .Select(other => (other, walls: wallsByMass[other.Id]
                     .Where(otherWall => otherWall.Thickness > Vector3.EPSILON)
                     .Select(otherWall => FootprintOf(otherWall, footprints))
                     .OfType<Profile>()
-                    .Prepend(other.Footprint))
+                    .ToList()))
+                .Where(pair => (Overlaps(mass.Bounds, pair.other.Bounds) && Overlap(mass.Footprint, pair.other.Footprint))
+                    || (wallFootprint != null && Overlaps(wallBounds, Expanded(pair.other.Bounds, 2 * wall.Thickness))
+                        && pair.walls.Prepend(pair.other.Footprint).Any(outline => Overlap(wallFootprint, outline))))
+                .SelectMany(pair => pair.walls.Prepend(pair.other.Footprint))
                 .ToList();
         }
 
@@ -228,7 +233,7 @@ namespace WallsLOD200
         /// <paramref name="massFootprint"/>, the line <see cref="ContactDistance"/> outside the wall's face toward that footprint, which
         /// is the editor's wall BaseLine on the mass's edge.
         /// </summary>
-        private static List<(StandardWall wall, bool covered)> SplitAt(StandardWall wall, List<Profile> cover, Profile? massFootprint)
+        private static List<(StandardWall wall, bool covered)> SplitAt(StandardWall wall, List<Profile> cover, Profile? massFootprint, bool coverIncludesEdges = false)
         {
             if (cover.Count == 0)
             {
@@ -257,6 +262,14 @@ namespace WallsLOD200
                     cuts.Add(point.DistanceTo(start) / plan.Length());
                 }
             }
+            // A cover edge along the line doesn't cross it; its corners on the line are cuts too.
+            foreach (var corner in cover.SelectMany(profile => profile.Perimeter.Vertices))
+            {
+                if (corner.DistanceTo(plan) < Vector3.EPSILON)
+                {
+                    cuts.Add(corner.DistanceTo(start) / plan.Length());
+                }
+            }
             var pieces = new List<(double from, double to, bool covered)>();
             foreach (var (from, to) in cuts.Zip(cuts.Skip(1)))
             {
@@ -265,7 +278,7 @@ namespace WallsLOD200
                     continue;
                 }
                 var middle = start + (end - start) * ((from + to) / 2);
-                var covered = cover.Any(profile => profile.Contains(middle));
+                var covered = cover.Any(profile => profile.Contains(middle) || (coverIncludesEdges && OnEdge(profile, middle)));
                 if (pieces.Count > 0 && pieces[^1].covered == covered)
                 {
                     pieces[^1] = (pieces[^1].from, to, covered);
@@ -291,6 +304,9 @@ namespace WallsLOD200
                 AdditionalProperties = new Dictionary<string, object>(wall.AdditionalProperties),
             }, piece.covered)).ToList();
         }
+
+        private static bool OnEdge(Profile profile, Vector3 point) =>
+            profile.Perimeter.Contains(point, out var containment) || containment == Containment.CoincidesAtEdge;
 
         private static bool Overlap(Profile a, Profile b) =>
             Profile.Intersection([a], [b], ClipperTolerance).Sum(profile => profile.Area()) > MassContactArea;

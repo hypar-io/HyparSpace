@@ -200,6 +200,27 @@ public class MassWallCoverTests
         Assert.Equal(3.0, Assert.Single(output).Height);
     }
 
+    [Fact]
+    public void LowerMassParapet_StopsAtTheOuterFaceOfTheTallerMassWallBesideIt()
+    {
+        var tall = Guid.NewGuid();
+        var low = Guid.NewGuid();
+        // Two stories from y = 0 to 10 and one story from 10 to 20, sharing y = 10. The editor runs each wall's ends past its
+        // mass's corners, and the tall mass's wall on the shared face stands above the low roof from y = 10 to 10.2.
+        var walls = new[]
+        {
+            Wall(tall, (10, 0), (10, 10), height: 6, pastCorners: true),
+            Wall(tall, (10, 10), (0, 10), height: 6, pastCorners: true),
+            Wall(low, (10, 10), (10, 20), height: 3, parapet: 1, pastCorners: true),
+            Wall(low, (0, 10), (10, 10), height: 3, pastCorners: true),
+        };
+
+        var output = Walls(Run(walls, Mass(tall, (0, 0), (10, 10), L0, L2, 6), Mass(low, (0, 10), (10, 20), L0, L1, 3)));
+
+        var parapet = Assert.Single(OnL0(output), piece => piece.Height == 4);
+        Assert.Equal(10.2, Math.Min(parapet.Line.Start.Y, parapet.Line.End.Y), 6);
+    }
+
     private static bool Spans(Line line, double fromX, double toX) =>
         Math.Abs(Math.Min(line.Start.X, line.End.X) - fromX) < 1e-6 && Math.Abs(Math.Max(line.Start.X, line.End.X) - toX) < 1e-6;
 
@@ -217,12 +238,17 @@ public class MassWallCoverTests
     /// A wall on its mass's edge from <paramref name="start"/> to <paramref name="end"/>, the mass on its left, placed as the editor
     /// places a building wall: its inner face on the edge, so it stands outside the mass, with that outline as its `Boundary`.
     /// </summary>
-    private static StandardWall Wall(Guid mass, (double X, double Y) start, (double X, double Y) end, double height, double? parapet = null, Guid? level = null)
+    private static StandardWall Wall(Guid mass, (double X, double Y) start, (double X, double Y) end, double height, double? parapet = null, Guid? level = null, bool pastCorners = false)
     {
         const double thickness = 0.2;
         var a = new Vector3(start.X, start.Y);
         var b = new Vector3(end.X, end.Y);
         var direction = (b - a).Unitized();
+        if (pastCorners)
+        {
+            a -= direction * (thickness / 2);
+            b += direction * (thickness / 2);
+        }
         var outward = new Vector3(direction.Y, -direction.X);
         var wall = new StandardWall(new Line(a + outward * (thickness / 2), b + outward * (thickness / 2)), thickness, height, wallsVersion: "4");
         wall.AdditionalProperties["Parent"] = mass.ToString();

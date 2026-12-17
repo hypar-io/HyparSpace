@@ -75,9 +75,11 @@ public class OverlapMergeGroup<T>
             double offC = 0.5 * (low + high);
             double height = active.Max(s => s.Height);
 
-            // A slice shorter than it is thick starts no fat line of its own: the next fat line starts where it starts,
-            // or the open one runs on over it.
-            if ((s1 - s0) < thick)
+            // A slice shorter than it is thick starts no fat line of its own. One with the open fat line's thickness and height
+            // extends it; any other is added to the start of the next fat line, or to the end of the open one when none follows.
+            bool continuesOpen = open is not null && skippedFrom is null
+                && Math.Abs(thick - openThick) < Vector3.EPSILON && Math.Abs(height - openHeight) < Vector3.EPSILON;
+            if ((s1 - s0) < thick && !continuesOpen)
             {
                 skippedFrom ??= s0;
                 skippedTo = s1;
