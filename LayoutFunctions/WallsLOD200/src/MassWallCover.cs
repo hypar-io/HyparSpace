@@ -70,6 +70,7 @@ namespace WallsLOD200
         public List<StandardWall> SplitAtParapetCover(List<StandardWall> walls)
         {
             var wallsByMass = walls.Where(wall => MassOf(wall) != null).ToLookup(wall => MassOf(wall)!.Id);
+            var footprints = new Dictionary<Guid, Profile?>();
             var result = new List<StandardWall>();
             foreach (var wall in walls)
             {
@@ -82,7 +83,7 @@ namespace WallsLOD200
                 try
                 {
                     var height = OwnOrSharedHeight(wall, wallsByMass[mass.Id].Where(other => ReachesTop(other, mass)));
-                    var cover = height > 0 ? ParapetCover(wall, mass, wallsByMass) : new List<Profile>();
+                    var cover = height > 0 ? ParapetCover(wall, mass, wallsByMass, footprints) : new List<Profile>();
                     foreach (var (piece, covered) in SplitAt(wall, cover, null))
                     {
                         piece.AdditionalProperties[ParapetHeightKey] = covered ? 0 : height;
@@ -189,24 +190,36 @@ namespace WallsLOD200
         /// The plan outlines a wall's parapet stops under (the editor's Building.wallTop cover): each mass of the wall's building that
         /// stands on or rises past its mass's top and overlaps its mass or the wall, and that mass's walls that have thickness.
         /// </summary>
-        private List<Profile> ParapetCover(StandardWall wall, Mass mass, ILookup<Guid, StandardWall> wallsByMass)
+        private List<Profile> ParapetCover(StandardWall wall, Mass mass, ILookup<Guid, StandardWall> wallsByMass, Dictionary<Guid, Profile?> footprints)
         {
             if (mass.BuildingId == null)
             {
                 return new List<Profile>();
             }
-            var wallFootprint = Footprint(wall);
+            var wallFootprint = FootprintOf(wall, footprints);
+            var wallBounds = PlanBounds(wall.CenterLine.TransformedLine(wall.Transform), wall.Thickness);
             return _masses.Values
                 .Where(other => other != mass && other.BuildingId == mass.BuildingId)
                 // The editor's risesPast.
                 .Where(other => other.Base < mass.Top + Vector3.EPSILON && other.Top > mass.Top + Vector3.EPSILON)
-                .Where(other => Overlap(mass.Footprint, other.Footprint) || (wallFootprint != null && Overlap(wallFootprint, other.Footprint)))
+                .Where(other => (Overlaps(mass.Bounds, other.Bounds) && Overlap(mass.Footprint, other.Footprint))
+                    || (wallFootprint != null && Overlaps(wallBounds, other.Bounds) && Overlap(wallFootprint, other.Footprint)))
                 .SelectMany(other => wallsByMass[other.Id]
                     .Where(otherWall => otherWall.Thickness > Vector3.EPSILON)
-                    .Select(Footprint)
+                    .Select(otherWall => FootprintOf(otherWall, footprints))
                     .OfType<Profile>()
                     .Prepend(other.Footprint))
                 .ToList();
+        }
+
+        /// <summary>A wall's <see cref="Footprint"/>, read once per wall into <paramref name="footprints"/>.</summary>
+        private static Profile? FootprintOf(StandardWall wall, Dictionary<Guid, Profile?> footprints)
+        {
+            if (!footprints.TryGetValue(wall.Id, out var footprint))
+            {
+                footprints[wall.Id] = footprint = Footprint(wall);
+            }
+            return footprint;
         }
 
         /// <summary>
@@ -229,8 +242,8 @@ namespace WallsLOD200
                 var direction = (end - start).Unitized();
                 var normal = new Vector3(-direction.Y, direction.X);
                 var middle = (start + end) / 2;
-                var toward = Inside(massFootprint, middle + normal * wall.Thickness) ? normal
-                    : Inside(massFootprint, middle - normal * wall.Thickness) ? normal.Negate()
+                var toward = massFootprint.Contains(middle + normal * wall.Thickness) ? normal
+                    : massFootprint.Contains(middle - normal * wall.Thickness) ? normal.Negate()
                     : new Vector3();
                 start += toward * (wall.Thickness / 2 - ContactDistance);
                 end += toward * (wall.Thickness / 2 - ContactDistance);
@@ -252,7 +265,7 @@ namespace WallsLOD200
                     continue;
                 }
                 var middle = start + (end - start) * ((from + to) / 2);
-                var covered = cover.Any(profile => Inside(profile, middle));
+                var covered = cover.Any(profile => profile.Contains(middle));
                 if (pieces.Count > 0 && pieces[^1].covered == covered)
                 {
                     pieces[^1] = (pieces[^1].from, to, covered);
@@ -278,10 +291,6 @@ namespace WallsLOD200
                 AdditionalProperties = new Dictionary<string, object>(wall.AdditionalProperties),
             }, piece.covered)).ToList();
         }
-
-        private static bool Inside(Profile profile, Vector3 point) =>
-            profile.Perimeter.Contains(point, out var containment) && containment == Containment.Inside
-            && (profile.Voids ?? new List<Polygon>()).All(hole => !hole.Contains(point));
 
         private static bool Overlap(Profile a, Profile b) =>
             Profile.Intersection([a], [b], ClipperTolerance).Sum(profile => profile.Area()) > MassContactArea;
