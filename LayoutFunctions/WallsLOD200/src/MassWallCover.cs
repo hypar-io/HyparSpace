@@ -26,6 +26,12 @@ namespace WallsLOD200
 
         private const double ClipperTolerance = 1e-8;
 
+        /// <summary>
+        /// How far apart two mass footprints can be and still be joined: the editor grows each by <see cref="MassContactTolerance"/>
+        /// and shrinks them back (joinFootprintsInContact).
+        /// </summary>
+        private const double ContactDistance = 2 * MassContactTolerance;
+
         private readonly Dictionary<Guid, Mass> _masses = new();
         private readonly Dictionary<Guid, double> _elevations;
         private readonly List<string> _warnings;
@@ -97,8 +103,10 @@ namespace WallsLOD200
         /// <summary>
         /// Each wall less what the editor doesn't show of a mass's walls: a removed wall, which it stores with no thickness, and the
         /// stretches where another mass of its building that spans the wall's story covers it in plan (Building.outsideWallOutlines),
-        /// such as the walls on a face two masses share and a wall inside another mass. It tests the wall's inner face, which is on its
-        /// mass's edge, against the other masses' <see cref="Mass.ContactFootprint"/>s. Run on walls split by level.
+        /// such as the walls on a face two masses share and a wall inside another mass. A stretch is covered where the outside of its
+        /// mass's edge, <see cref="ContactDistance"/> out from the wall's inner face, is inside another mass: so the edge is inside the
+        /// masses together, as the editor joins footprints closer than that. A face flush with another mass's face is on their outside,
+        /// so its wall stays. Run on walls split by level.
         /// </summary>
         public List<StandardWall> RemoveHiddenWalls(IEnumerable<StandardWall> walls)
         {
@@ -123,13 +131,13 @@ namespace WallsLOD200
                 var top = bottom + wall.Height;
                 try
                 {
-                    var bounds = PlanBounds(wall.CenterLine.TransformedLine(wall.Transform), wall.Thickness);
+                    var bounds = PlanBounds(wall.CenterLine.TransformedLine(wall.Transform), wall.Thickness + ContactDistance);
                     var cover = _masses.Values
                         .Where(other => other != mass && other.BuildingId == mass.BuildingId)
                         // The editor's spansStory.
                         .Where(other => other.Base <= bottom + Vector3.EPSILON && other.Top >= top - Vector3.EPSILON)
-                        .Where(other => Overlaps(other.ContactBounds, bounds))
-                        .SelectMany(other => other.ContactFootprint)
+                        .Where(other => Overlaps(other.Bounds, bounds))
+                        .Select(other => other.Footprint)
                         .ToList();
                     result.AddRange(SplitAt(wall, cover, mass.Footprint).Where(piece => !piece.covered).Select(piece => piece.wall));
                 }
@@ -204,7 +212,8 @@ namespace WallsLOD200
         /// <summary>
         /// The wall split where a line along it goes in and out of <paramref name="cover"/> in plan, each piece with whether the cover
         /// covers it; the wall itself when the cover doesn't split it. The line is the wall's centerline, or, with
-        /// <paramref name="massFootprint"/>, its face toward that footprint: the editor's wall BaseLine on the mass's edge.
+        /// <paramref name="massFootprint"/>, the line <see cref="ContactDistance"/> outside the wall's face toward that footprint, which
+        /// is the editor's wall BaseLine on the mass's edge.
         /// </summary>
         private static List<(StandardWall wall, bool covered)> SplitAt(StandardWall wall, List<Profile> cover, Profile? massFootprint)
         {
@@ -223,8 +232,8 @@ namespace WallsLOD200
                 var toward = Inside(massFootprint, middle + normal * wall.Thickness) ? normal
                     : Inside(massFootprint, middle - normal * wall.Thickness) ? normal.Negate()
                     : new Vector3();
-                start += toward * (wall.Thickness / 2);
-                end += toward * (wall.Thickness / 2);
+                start += toward * (wall.Thickness / 2 - ContactDistance);
+                end += toward * (wall.Thickness / 2 - ContactDistance);
             }
             var plan = new Line(start, end);
             var cuts = new SortedSet<double> { 0, 1 };
@@ -288,14 +297,8 @@ namespace WallsLOD200
         /// <summary>A conceptual mass: its building, top level, footprint in world plan, and base and top elevations.</summary>
         private record Mass(Guid Id, Guid? BuildingId, string? TopLevelId, Profile Footprint, double Base, double Top)
         {
-            /// <summary>
-            /// The footprint grown by twice <see cref="MassContactTolerance"/>: the editor joins two footprints closer than that, each grown
-            /// by the tolerance and shrunk back (joinFootprintsInContact), so another mass's wall face on it is on a face they share.
-            /// </summary>
-            public List<Profile> ContactFootprint { get; } = Profile.Offset([Footprint], 2 * MassContactTolerance, ClipperTolerance);
-
-            /// <summary>The plan bounds of <see cref="ContactFootprint"/>.</summary>
-            public BBox3 ContactBounds { get; } = Expanded(new BBox3(Footprint.Perimeter.Vertices), 2 * MassContactTolerance);
+            /// <summary>The plan bounds of <see cref="Footprint"/>.</summary>
+            public BBox3 Bounds { get; } = new(Footprint.Perimeter.Vertices);
         }
 
         /// <summary>The plan bounds of a wall's centerline grown by its thickness, which hold its faces.</summary>

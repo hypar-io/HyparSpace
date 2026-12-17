@@ -102,6 +102,22 @@ public class MassWallCoverTests
     }
 
     [Fact]
+    public void FacesFlushAcrossTwoOverlappingMasses_KeepTheirWalls()
+    {
+        var west = Guid.NewGuid();
+        var east = Guid.NewGuid();
+        // The masses overlap from x = 8 to 10, and their south faces are flush along y = 0.
+        var walls = new[] { Wall(west, (0, 0), (10, 0), height: 3), Wall(east, (8, 0), (18, 0), height: 3) };
+
+        var output = Walls(Run(walls,
+            Mass(west, (0, 0), (10, 10), L0, L1, 3),
+            Mass(east, (8, 0), (18, 10), L0, L1, 3)));
+
+        var south = Assert.Single(output);
+        Assert.True(Spans(south.CenterLine.TransformedLine(south.Transform), 0, 18));
+    }
+
+    [Fact]
     public void FaceTwoMassesShare_HasAWallOnlyAboveTheLowerMass()
     {
         var tall = Guid.NewGuid();
