@@ -22,7 +22,8 @@ public class MassWallCoverTests
         var output = Walls(Run(walls, Mass(mass, (0, 0), (10, 10), L0, L2, 6)));
 
         // Each 6 m wall splits into a 3 m piece on L0 and a 3 m + 1 m piece on L1.
-        Assert.Equal(new[] { 3.0, 3.0, 4.0, 4.0 }, output.Select(w => w.Height).OrderBy(h => h));
+        // With the vertical join (#119), the 3 m and 4 m pieces join into one 7 m wall.
+        Assert.Equal(new[] { 7.0, 7.0 }, output.Select(w => w.Height).OrderBy(h => h));
     }
 
     [Fact]
@@ -57,7 +58,8 @@ public class MassWallCoverTests
 
         var pieces = OnL0(output);
         Assert.Equal(2, pieces.Count);
-        Assert.Contains(pieces, p => p.Height == 3 && Spans(p.Line, 0, 5));
+        // With the vertical join (#119), the stretch under the tower joins the tower's wall above it where their lines match.
+        Assert.Contains(pieces, p => (p.Height == 3 || p.Height == 6) && Spans(p.Line, 0, 5));
         Assert.Contains(pieces, p => p.Height == 4 && Spans(p.Line, 5, 10));
     }
 
@@ -79,8 +81,8 @@ public class MassWallCoverTests
             Mass(east, (10, 0), (20, 10), L0, L2, 6)));
 
         Assert.Empty(OnFace(output, 10));
-        // The two south walls merge into one on each story.
-        Assert.Equal(2, output.Count);
+        // The two south walls merge into one on each story, and the vertical join (#119) joins the stories.
+        Assert.Single(output);
     }
 
     [Theory]
